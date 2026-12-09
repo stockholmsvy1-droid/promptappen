@@ -462,4 +462,28 @@ window.PROMPT_TEMPLATES = [
       "{Koncept} logotyp, {stil}, {färgschema}, vektorgrafik, rena linjer, vit bakgrund",
     tips: "Ordet ”vektorgrafik” beskriver en stil och garanterar inte en redigerbar vektorfil.",
   },
+
+  /* ---------- Egna mallar (inlagda i koden) ---------- */
+  {
+    id: "egen-kravinsamling",
+    namn: "Kravinsamling för en app",
+    kategori: "Interaktion & lärande",
+    anvandsNar: "ta fram en kontrollerbar kravlista för en app genom att låta AI:n fråga först",
+    byggerPa: "Mall-104, Mall-2, Mall-113",
+    ursprung: "Egen",
+    beskrivning:
+      "Egen mall (Martins). AI:n frågar först, en fråga i taget, och resultatet blir en kort kravlista där varje krav går att kontrollera. Kombinerar omvänd interaktion (Mall-104) med testbara krav (Mall-2) och uppdelningen måste/önskemål.",
+    struktur:
+      "Jag vill skapa {app – vad den ska göra och för vem}.\n" +
+      "Appen ska bygga på följande underlag: {underlag – ta bort raden om inget finns}.\n\n" +
+      "Utforska idén med mig innan du skriver något. Ställ en fråga i taget, högst {antal} frågor. " +
+      "Sluta när du har tillräcklig information eller när jag säger att det räcker. Börja med det som påverkar mest. " +
+      "Ställ frågorna med vardagsord, så att jag inte behöver kunna facktermer. Ge gärna 2–3 förslag på svar som jag kan välja eller bygga vidare på.\n\n" +
+      "Fråga om: syfte och mål, vad användaren ska kunna göra, vilka kärnfunktioner som ska finnas, och hur appen ska vara att använda och underhålla (navigering, design, svarstider, dokumentation och versionshantering).\n\n" +
+      "När jag har svarat: sammanfatta idén i några meningar och låt mig bekräfta. Skriv sedan en kort numrerad kravlista. " +
+      "Dela in listan under rubrikerna Användarkrav, Funktionella krav och Icke-funktionella krav, med löpande numrering. " +
+      "Markera varje krav som Måste eller Önskemål och skriv en rad om hur jag ser att det fungerar.\n\n" +
+      "Ta bara med det jag har sagt eller valt. Föreslå eventuella kompletteringar separat. Beskriv vad appen ska klara, inte hur den ska byggas.",
+    tips: "Ta bara med det du själv har sagt eller valt. Be om eventuella kompletteringar separat, och beskriv vad appen ska klara – inte hur den ska byggas.",
+  },
 ];

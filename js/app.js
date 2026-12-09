@@ -130,7 +130,7 @@
         <a class="entry-card" href="#/mallar">
           <span class="ec-icon" aria-hidden="true">📚</span>
           <h3>Utforska mallar</h3>
-          <p>Bläddra bland kursens ${COURSE.length} mallkort, läs vad de är till för och när de passar.</p>
+          <p>Bläddra bland kursens mallkort, läs vad de är till för och när de passar.</p>
         </a>
         <a class="entry-card" href="#/forbattra">
           <span class="ec-icon" aria-hidden="true">🔧</span>
@@ -172,7 +172,7 @@
     main.innerHTML = `
       <div class="page-head">
         <h1>Mallar &amp; metoder</h1>
-        <p class="muted">Kursens ${COURSE.length} mallkort (de täcker 27 mallar och metoder – zero-, one- och few-shot delar en struktur). Dina egna mallar visas med etiketten <b>Egen</b>.</p>
+        <p class="muted">${COURSE.filter((t) => t.ursprung !== "Egen").length} mallkort från kursen (de täcker 27 mallar och metoder – zero-, one- och few-shot delar en struktur). Egna mallar visas med etiketten <b>Egen</b>.</p>
       </div>
       <div class="toolbar">
         <input class="search" type="search" id="mall-search" placeholder="Sök mall eller behov…" value="${esc(params.q || "")}" />
