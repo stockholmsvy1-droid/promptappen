@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Promptappen</title>
+  <meta name="description" content="Ett enkelt verktyg för att skapa, utforska och förbättra promptar, byggt på kursens promptmallar." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✎</text></svg>" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Hoppa till innehåll</a>
+
+  <header class="topbar">
+    <a class="brand" href="#/" aria-label="Promptappen – startsida">
+      <span class="brand-mark" aria-hidden="true">✎</span>
+      <span class="brand-name">Promptappen</span>
+    </a>
+    <nav class="mainnav" aria-label="Huvudnavigering">
+      <a href="#/skapa" data-nav="skapa">Skapa</a>
+      <a href="#/mallar" data-nav="mallar">Mallar</a>
+      <a href="#/forbattra" data-nav="forbattra">Förbättra</a>
+      <a href="#/bibliotek" data-nav="bibliotek">Bibliotek</a>
+      <a href="#/om" data-nav="om">Om</a>
+    </nav>
+    <button id="menu-toggle" class="menu-toggle" aria-label="Visa meny" aria-expanded="false">☰</button>
+  </header>
+
+  <main id="main" class="content"><!-- vyer renderas här av app.js --></main>
+
+  <footer class="footer">
+    <p>Promptappen · bygger på kursens promptmallar (ETE417). Allt sparas lokalt i din webbläsare.</p>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/templates.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
