@@ -8,7 +8,7 @@ för det vanliga. Kommandona kör du i Terminalen (appen Terminal på din Mac).
 ## 1. Var ligger appen?
 
 - **Live på webben:** https://stockholmsvy1-droid.github.io/promptappen/
-- **På din dator:** `/Users/martinandersson/Portfoljen/promptappen/`
+- **På din dator:** `/Users/martinandersson/promptappen/`
 - **På GitHub:** https://github.com/stockholmsvy1-droid/promptappen
 
 ---
@@ -50,7 +50,7 @@ Säg till Claude vad du vill ändra, eller redigera filerna själv. När ändrin
 publicerar du den så här:
 
 ```bash
-cd /Users/martinandersson/Portfoljen/promptappen && git add -A && git commit -m "Beskriv ändringen" && git push
+cd /Users/martinandersson/promptappen && git add -A && git commit -m "Beskriv ändringen" && git push
 ```
 
 GitHub Pages bygger då om automatiskt. Den nya versionen är live på webben efter ungefär
@@ -78,7 +78,7 @@ Egna mallar sparas i din webbläsare – de följer med i säkerhetskopian (punk
 Vill du prova en ändring innan du publicerar, starta en lokal server:
 
 ```bash
-cd /Users/martinandersson/Portfoljen && python3 -m http.server 4321 --directory promptappen
+cd /Users/martinandersson/promptappen && python3 -m http.server 4321
 ```
 
 Öppna sedan `http://localhost:4321` i webbläsaren. Avsluta servern med `Ctrl + C`.
