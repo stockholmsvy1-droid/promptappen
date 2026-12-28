@@ -5,6 +5,13 @@
   /* ---------------- Versioner (nyaste först – enda källan) ---------------- */
   const VERSIONER = [
     {
+      version: "0.6",
+      datum: "2026-12-28",
+      andringar: [
+        "Alla mallar kan laddas ner som en md-fil från sidan Mallar.",
+      ],
+    },
+    {
       version: "0.5",
       datum: "2026-12-28",
       andringar: [
@@ -120,6 +127,10 @@
     const present = new Set(allTemplates().map((t) => t.ursprung === "Egen" ? "Egen mall" : t.kategori));
     return order.filter((c) => present.has(c));
   }
+
+  // Kategorierna i formuläret Egna mallar (står även i skrivreglerna i md-filen)
+  const FORM_CATEGORIES = ["Grundmall", "Granskning & bearbetning", "Interaktion & lärande",
+    "Planering & struktur", "Planering & beslut", "Metod", "Bildgenerering", "Allmänt"];
 
   function niceLabel(key) {
     if (key === "app") return "Jag vill skapa";
@@ -306,11 +317,13 @@
       <div class="toolbar">
         <input class="search" type="search" id="mall-search" placeholder="Sök mall eller behov…" value="${esc(params.q || "")}" />
         <a class="btn" href="#/egna">➕ Egen mall</a>
+        <button type="button" class="btn" id="mall-export">⬇ Ladda ner alla mallar</button>
       </div>
       <div class="chips" id="cat-chips">${chipHtml}</div>
       ${list.length ? `<div class="card-grid">${cards}</div>`
         : `<div class="empty"><span class="big">🔍</span>Inga mallar matchar din sökning.</div>`}`;
 
+    $("#mall-export").addEventListener("click", exportTemplates);
     const search = $("#mall-search");
     search.addEventListener("input", () => {
       const v = search.value.trim();
@@ -1700,13 +1713,67 @@
 
   function exportLibrary() {
     const data = { app: "Promptappen", typ: "bibliotek", datum: new Date().toISOString(), promptar: getLibrary(), egnaMallar: getCustom() };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "promptappen-sakerhetskopia-" + today() + ".json";
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    URL.revokeObjectURL(a.href);
+    downloadFile("promptappen-sakerhetskopia-" + today() + ".json", JSON.stringify(data, null, 2), "application/json");
     toast("Säkerhetskopia nedladdad ✓");
+  }
+  function downloadFile(name, text, type) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000); // ge webbläsaren tid att spara filen
+  }
+
+  /* Alla mallar som en md-fil: förteckning, skrivregler och mallarna i sin helhet. */
+  function templatesMarkdown() {
+    const cell = (s) => String(s || "").replace(/\s+/g, " ").trim().replace(/\|/g, "\\|");
+    const origin = (t) => t.ursprung === "Egen" ? "Egen mall" : (t.andrad ? "Kursmall (ändrad)" : "Kursmall");
+    const fenced = (s) => {
+      const longest = Math.max(2, ...(s.match(/`+/g) || []).map((m) => m.length));
+      const fence = "`".repeat(longest + 1);
+      return fence + "text\n" + s + "\n" + fence;
+    };
+    const list = allTemplates();
+    const rows = list.map((t) =>
+      `| ${cell(t.namn)} | ${cell(t.anvandsNar)} | ${cell(t.byggerPa)} | ${cell(t.kategori)} | ${origin(t)} |`);
+    const details = list.map((t) => [
+      "### " + cell(t.namn),
+      `- **Typ:** ${origin(t)}\n- **Kategori:** ${cell(t.kategori)}\n- **Används när du vill:** ${cell(t.anvandsNar)}\n- **Bygger på:** ${cell(t.byggerPa)}` +
+        (t.andrad ? `\n- **Ändring:** ${cell(t.andrad)}` : ""),
+      t.beskrivning || "",
+      fenced(t.struktur),
+      t.tips ? "**Att tänka på:** " + t.tips : "",
+    ].filter(Boolean).join("\n\n"));
+
+    return [
+      "# Promptappens mallar",
+      `Version ${VERSIONER[0].version} av Promptappen. Nedladdad ${today()}. Filen innehåller ${list.length} mallar.`,
+      "Kursens mallar har tagits fram av Jalâl Maleki & AI (ETE417, reviderat 2026-10-19). Texten är den som används i appen.",
+      "## Skapa en ny mall med hjälp av filen",
+      "1. Ge filen till en AI och beskriv vad den nya mallen ska användas till. Nämn gärna vilka mallar den ska kombinera.\n" +
+        "2. Be AI:n följa skrivreglerna nedan och svara med samma rubriker som i appens formulär: Namn, Kategori, Används när du vill, Bygger på, Mallens struktur och Att tänka på.\n" +
+        "3. Klistra in svaret i appen under *Mallar → Egen mall* och prova mallen.",
+      "## Mallförteckning",
+      "| Mall | Används när du vill | Bygger på | Kategori | Typ |\n| --- | --- | --- | --- | --- |\n" + rows.join("\n"),
+      "## Skrivregler för mallar",
+      [
+        "- `{fält}` blir en ruta att fylla i. Kopieringen stannar om rutan är tom.",
+        "- `{fält: hjälptext}` ger rutan en förklaring, som inte följer med i prompten. Håll fältnamnet kort.",
+        "- `{A | B}` blir ett val mellan alternativ. Ett alternativ får innehålla egna fält.",
+        "- `{eventuellt: text}` är en valfri del som är avstängd från början. Den får inte sträcka sig över flera rader. Står den ensam på en rad försvinner hela raden.",
+        "- För inklistrad text: skriv `<underlag>`, `{underlag}` och `</underlag>` på var sin rad. Tre citattecken före och efter fältet fungerar också.",
+        "- Samma fältnamn betyder samma värde. Använd olika namn när värdena ska skilja sig åt, till exempel `{vikt 1}` och `{vikt 2}`.",
+        "- Tre fältnamn får alltid en fast rubrik: `{app}` blir ”Jag vill skapa”, `{fråga}` blir ”Din fråga” och `{n}` blir ”Stegnummer (n)”. Välj ett annat namn om rubriken inte passar, till exempel `{befintlig app}`.",
+        "- Använd klammerparenteser bara till fält, val och valfria delar. Allt inom `{ }` tolkas av appen.",
+        "- Välj en av formulärets kategorier: " + FORM_CATEGORIES.join(", ") + ".",
+      ].join("\n"),
+      "## Mallarna i sin helhet",
+      details.join("\n\n"),
+    ].join("\n\n") + "\n";
+  }
+  function exportTemplates() {
+    downloadFile("promptappen-mallar-" + today() + ".md", templatesMarkdown(), "text/markdown;charset=utf-8");
+    toast("Mallarna är nedladdade ✓");
   }
   function importLibrary(e) {
     const file = e.target.files[0]; if (!file) return;
@@ -1740,8 +1807,7 @@
         </div>
       </div>`).join("");
 
-    const catOpts = ["Grundmall", "Granskning & bearbetning", "Interaktion & lärande",
-      "Planering & struktur", "Planering & beslut", "Metod", "Bildgenerering", "Allmänt"]
+    const catOpts = FORM_CATEGORIES
       .map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
 
     main.innerHTML = `
@@ -1814,7 +1880,7 @@
           <li><b>Mallar</b> – bläddra, sök och läs om varje mall: vad den är till för och vad du bör granska.</li>
           <li><b>Förbättra</b> – klistra in en prompt och få en granskningsprompt (Mall-106) att köra, plus en lokal kvalitetskoll.</li>
           <li><b>Bibliotek</b> – spara, sök, öppna, redigera och återanvänd dina promptar. Kopiera och exportera som text eller Markdown.</li>
-          <li><b>Egna mallar</b> – lägg till och ta bort egna mallar utan att programmera.</li>
+          <li><b>Egna mallar</b> – lägg till och ta bort egna mallar utan att programmera. Med <i>Ladda ner alla mallar</i> på sidan Mallar får du en md-fil som en AI kan använda för att kombinera mallar till en ny.</li>
         </ul>
       </div>
       <div class="panel" id="om-versioner">

@@ -70,6 +70,9 @@ GitHub Pages bygger då om automatiskt. Den nya versionen är live på webben ef
 3. Klicka **Spara mall**. Den visas med etiketten **Egen** och blandas aldrig ihop med
    kursens originalmallar.
 
+Vill du kombinera flera mallar till en ny? Klicka på **⬇ Ladda ner alla mallar** på sidan
+**Mallar** och ge filen till en AI. Filen innehåller mallförteckningen, skrivreglerna och alla mallar.
+
 Egna mallar sparas i din webbläsare – de följer med i säkerhetskopian (punkt 3).
 
 ---
