@@ -133,6 +133,10 @@ button, input, textarea, select { font: inherit; color: inherit; }
 }
 .version-head { margin: 0 0 6px; }
 .version-entry ul { margin: 0; }
+.help-film {
+  display: block; width: 100%; max-width: 860px; aspect-ratio: 16 / 9; margin-top: 14px;
+  background: #0c2f2c; border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
 
 h1 { font-size: clamp(25px, 2.3vw, 33px); line-height: 1.18; letter-spacing: -.035em; margin: 0 0 8px; }
 h2 { font-size: 1.2rem; letter-spacing: -.02em; margin: 0 0 10px; }

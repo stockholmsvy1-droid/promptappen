@@ -5,6 +5,13 @@
   /* ---------------- Versioner (nyaste först – enda källan) ---------------- */
   const VERSIONER = [
     {
+      version: "0.4",
+      datum: "2026-12-28",
+      andringar: [
+        "Instruktionsfilm på sidan Om appen & hjälp.",
+      ],
+    },
+    {
       version: "0.3",
       datum: "2026-12-28",
       andringar: [
@@ -1783,6 +1790,14 @@
 
     main.innerHTML = `
       <div class="page-head"><h1>Om appen &amp; hjälp</h1></div>
+      <div class="panel" id="om-film">
+        <h3>Se hur appen fungerar</h3>
+        <p>Filmen visar hela vägen från mall till färdig prompt. Den är drygt två minuter lång, med en svensk datorröst och samma text i bild. Visa den gärna i helskärm, särskilt i mobilen.</p>
+        <video class="help-film" controls preload="none" poster="film/instruktionsfilm.jpg" src="film/instruktionsfilm.mp4" aria-label="Instruktionsfilm för Promptappen">
+          <a href="film/instruktionsfilm.mp4">Öppna filmen</a>
+        </video>
+        <p class="hint">Röst: <a href="https://huggingface.co/yeagersthlm/piper-voice-sv-alma" target="_blank" rel="noopener">Alma</a> av Daniel Nylander, <a href="https://creativecommons.org/licenses/by/4.0/deed.sv" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
+      </div>
       <div class="panel">
         <h3>Vad appen gör</h3>
         <p>Promptappen hjälper dig att skapa, utforska och förbättra promptar med stöd av kursens promptmallar
