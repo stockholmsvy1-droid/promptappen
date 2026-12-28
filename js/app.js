@@ -2,6 +2,34 @@
 (function () {
   "use strict";
 
+  /* ---------------- Versioner (nyaste först – enda källan) ---------------- */
+  const VERSIONER = [
+    {
+      version: "0.3",
+      datum: "2026-12-28",
+      andringar: [
+        "Mallarna ligger i nummerordning.",
+        "Appen varnar för tomma fält och ogiltiga antal även i fri redigering.",
+        "Biblioteket varnar för tomma fält.",
+        "Det du har fyllt i finns kvar när du byter sida.",
+      ],
+    },
+    {
+      version: "0.2",
+      datum: "2026-12-27",
+      andringar: [
+        "Bättre inmatning i mallarna.",
+      ],
+    },
+    {
+      version: "0.1",
+      datum: "2026-12-09",
+      andringar: [
+        "Första versionen.",
+      ],
+    },
+  ];
+
   /* ---------------- Hjälpfunktioner ---------------- */
   const $ = (sel, root) => (root || document).querySelector(sel);
   const main = $("#main");
@@ -51,10 +79,26 @@
   const getCustom = () => load(LS.EGNA, []);
   const setCustom = (a) => save(LS.EGNA, a);
 
-  /* ---------------- Mallar ---------------- */
+  /* ---------------- Mallar & sessionsminne (ej localStorage) ---------------- */
   const COURSE = Array.isArray(window.PROMPT_TEMPLATES) ? window.PROMPT_TEMPLATES : [];
   const TE = window.TemplateEngine;
-  function allTemplates() { return COURSE.concat(getCustom()); }
+  function templateSortRank(t, idx) {
+    if (t.ursprung === "Egen") return [4, idx];
+    const id = String(t.id || "");
+    const mMall = /^mall-(\d+)$/i.exec(id);
+    if (mMall) return [0, Number(mMall[1])];
+    if (id === "shots") return [1, 0];
+    if (id === "cot") return [1, 1];
+    const mBild = /^bildmall-(\d+)$/i.exec(id);
+    if (mBild) return [2, Number(mBild[1])];
+    return [3, idx];
+  }
+  function allTemplates() {
+    return COURSE.concat(getCustom())
+      .map((t, idx) => ({ t, rank: templateSortRank(t, idx) }))
+      .sort((a, b) => (a.rank[0] - b.rank[0]) || (a.rank[1] - b.rank[1]))
+      .map((x) => x.t);
+  }
   function getTemplate(id) { return allTemplates().find((t) => t.id === id) || null; }
   function categories() {
     const order = ["Grundmall", "Granskning & bearbetning", "Interaktion & lärande",
@@ -62,6 +106,81 @@
     const present = new Set(allTemplates().map((t) => t.ursprung === "Egen" ? "Egen mall" : t.kategori));
     return order.filter((c) => present.has(c));
   }
+
+  function niceLabel(key) {
+    if (key === "app") return "Jag vill skapa";
+    if (key === "fråga") return "Din fråga";
+    if (key === "underlag") return "Underlag";
+    if (key === "n") return "Stegnummer (n)";
+    return key.charAt(0).toUpperCase() + key.slice(1);
+  }
+
+  function isPositiveInt(val) {
+    return /^[1-9]\d*$/.test(String(val == null ? "" : val).trim());
+  }
+
+  function extractTemplateFieldTokens(tpl) {
+    if (!tpl || !tpl.struktur || !TE) return [];
+    const ast = TE.parseTemplate(tpl.struktur);
+    const tokens = [];
+    const seen = new Set();
+    const add = (key, raw) => {
+      if (!raw || seen.has(raw)) return;
+      seen.add(raw);
+      tokens.push({ key, label: niceLabel(key), raw });
+    };
+    function walk(nodes) {
+      for (const n of nodes) {
+        if (n.type === "field") add(n.originalKey || n.key, n.raw);
+        else if (n.type === "optional") walk(n.children);
+        else if (n.type === "choice") n.options.forEach((o) => walk(o.children));
+      }
+    }
+    for (const ln of ast.lines) {
+      if (ln.kind === "normal") walk(ln.nodes);
+      else if (ln.kind === "optionalLine") walk(ln.node.children);
+      else if (ln.kind === "tagged") add(ln.fieldKey, ln.raw);
+    }
+    return tokens;
+  }
+
+  function detectLibraryMissing(item, text) {
+    const str = String(text == null ? "" : text);
+    const candidates = [];
+    const seenRaw = new Set();
+    const pushCand = (key, label, raw) => {
+      if (!raw || seenRaw.has(raw)) return;
+      seenRaw.add(raw);
+      candidates.push({ key: key || "", label: label || niceLabel(key || ""), raw });
+    };
+    if (item && Array.isArray(item.tommaFalt)) {
+      item.tommaFalt.forEach((m) => {
+        const lbl = m.label || niceLabel(m.key || "");
+        const raws = Array.isArray(m.raws) && m.raws.length ? m.raws : (m.raw ? [m.raw] : []);
+        raws.forEach((r) => pushCand(m.key, lbl, r));
+      });
+    }
+    if (item && item.mallId) {
+      extractTemplateFieldTokens(getTemplate(item.mallId)).forEach((c) => pushCand(c.key, c.label, c.raw));
+    }
+    const byLabel = new Map();
+    candidates.forEach((c) => {
+      if (!str.includes(c.raw)) return;
+      if (!byLabel.has(c.label)) {
+        byLabel.set(c.label, { key: c.key, label: c.label, raw: c.raw, raws: [c.raw] });
+      } else {
+        const entry = byLabel.get(c.label);
+        if (!entry.raws.includes(c.raw)) entry.raws.push(c.raw);
+      }
+    });
+    return [...byLabel.values()];
+  }
+
+  const skapaSession = {
+    selId: null,
+    mode: "snabb",
+    cache: {},
+  };
 
   /* ---------------- Router ---------------- */
   let activeCleanup = null;
@@ -265,24 +384,30 @@
   function viewSkapa(params) {
     const templates = allTemplates();
     const defaultId = getTemplate("egen-kravinsamling") ? "egen-kravinsamling" : (templates[0] ? templates[0].id : "");
-    let selId = params.mall && getTemplate(params.mall) ? params.mall : defaultId;
-    let mode = "snabb";
+    let selId = params.mall && getTemplate(params.mall)
+      ? params.mall
+      : (skapaSession.selId && getTemplate(skapaSession.selId) ? skapaSession.selId : defaultId);
+    skapaSession.selId = selId;
+    let mode = skapaSession.mode || "snabb";
     const isMac = /Mac|iPad|iPhone/i.test(navigator.platform || "");
     const keyHint = isMac ? "⌘ ↵" : "Ctrl ↵";
 
-    const stateCache = {};
     function getStateFor(tpl, ast) {
-      if (!stateCache[tpl.id]) {
-        stateCache[tpl.id] = {
+      if (!skapaSession.cache[tpl.id]) {
+        skapaSession.cache[tpl.id] = {
           data: TE.createDefaultState(ast, tpl),
           freeEdit: false,
           freeText: "",
+          freeOriginText: "",
+          freeMissingBase: [],
+          freeInvalidBase: [],
           exIndex: 0,
-          undoEx: null,
+          undoSnap: null,
           customMode: {},
+          extras: { fraga: false, krav: "", underlag: "", cot: false },
         };
       }
-      return stateCache[tpl.id];
+      return skapaSession.cache[tpl.id];
     }
 
     const optsHtml = templates.map((t) => {
@@ -302,14 +427,15 @@
           <select id="skapa-mall" class="tpl-select">${optsHtml}</select>
         </div>
         <div class="segment" id="mode-seg" role="tablist" aria-label="Arbetsläge">
-          <button type="button" class="active" data-mode="snabb">⚡ Snabb</button>
-          <button type="button" data-mode="fordjup">Fördjupning</button>
+          <button type="button" class="${mode === "snabb" ? "active" : ""}" data-mode="snabb">⚡ Snabb</button>
+          <button type="button" class="${mode === "fordjup" ? "active" : ""}" data-mode="fordjup">Fördjupning</button>
         </div>
       </div>
       <div id="skapa-body"></div>`;
 
     const sel = $("#skapa-mall");
     const syncTemplateNav = () => {
+      skapaSession.selId = selId;
       sel.value = selId;
       main.querySelectorAll("[data-quick]").forEach((b) =>
         b.classList.toggle("active", b.getAttribute("data-quick") === selId));
@@ -332,6 +458,7 @@
       const b = e.target.closest("button[data-mode]");
       if (!b) return;
       mode = b.getAttribute("data-mode");
+      skapaSession.mode = mode;
       $("#mode-seg").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
       renderBody(false);
     });
@@ -349,14 +476,6 @@
     };
     document.addEventListener("keydown", onGlobalKey);
     activeCleanup = () => document.removeEventListener("keydown", onGlobalKey);
-
-    function niceLabel(key) {
-      if (key === "app") return "Jag vill skapa";
-      if (key === "fråga") return "Din fråga";
-      if (key === "underlag") return "Underlag";
-      if (key === "n") return "Stegnummer (n)";
-      return key.charAt(0).toUpperCase() + key.slice(1);
-    }
 
     function choiceLegend(ctrl, embedded0) {
       if (embedded0 && embedded0.key === "antal") return "Antal frågor";
@@ -409,12 +528,12 @@
         <div class="panel" style="margin-top:22px;background:var(--surface-2)">
           <h3>Fördjupning – kombinera fler mallar</h3>
           <p class="hint" style="margin-bottom:12px">Valfria tillägg ur kursens mallar som läggs till sist i prompten.</p>
-          <div class="field"><label><input type="checkbox" id="add-fraga" style="width:auto;margin-right:7px"> Be AI:n ställa frågor först om något är oklart (Mall-104)</label></div>
+          <div class="field"><label><input type="checkbox" id="add-fraga" style="width:auto;margin-right:7px"${st.extras.fraga ? " checked" : ""}> Be AI:n ställa frågor först om något är oklart (Mall-104)</label></div>
           <div class="field"><label for="add-krav">Krav som ska gå att kontrollera (Mall-2)</label>
-            <textarea id="add-krav" placeholder="T.ex. Högst 120 ord. Innehåller datum och plats."></textarea></div>
+            <textarea id="add-krav" placeholder="T.ex. Högst 120 ord. Innehåller datum och plats.">${esc(st.extras.krav)}</textarea></div>
           <div class="field"><label for="add-underlag">Svara bara utifrån detta underlag (Mall-3)</label>
-            <textarea id="add-underlag" spellcheck="false" placeholder="Klistra in underlaget – taggarna <underlag> läggs till automatiskt."></textarea></div>
-          <div class="field"><label><input type="checkbox" id="add-cot" style="width:auto;margin-right:7px"> Be om en kort, kontrollerbar motivering (CoT)</label></div>
+            <textarea id="add-underlag" spellcheck="false" placeholder="Klistra in underlaget – taggarna <underlag> läggs till automatiskt.">${esc(st.extras.underlag)}</textarea></div>
+          <div class="field"><label><input type="checkbox" id="add-cot" style="width:auto;margin-right:7px"${st.extras.cot ? " checked" : ""}> Be om en kort, kontrollerbar motivering (CoT)</label></div>
         </div>` : "";
 
       const hasExamples = Array.isArray(t.exempel) && t.exempel.length > 0;
@@ -485,19 +604,32 @@
       const problemEl = $("#skapa-problem");
       const jumpBtn = $("#s-jump");
 
-      let firstInputEl = null;
+      let fieldLabels = {};
+      let positiveIntChoices = [];
+      function labelForKey(key) {
+        return fieldLabels[key] || niceLabel(key);
+      }
+      function firstVisibleInput() {
+        const list = ctrlHost.querySelectorAll('input[type="text"], input[type="number"], textarea');
+        for (const el of list) {
+          if (!el.closest("[hidden]")) return el;
+        }
+        return null;
+      }
 
       function createFieldInput(key, hint, opts) {
         const o = opts || {};
         const wrap = document.createElement("div");
         wrap.className = o.nested ? "" : "editor-field";
+        const visibleLabel = niceLabel(key);
+        if (!fieldLabels[key]) fieldLabels[key] = visibleLabel;
 
         if (!o.hideLabel) {
           const head = document.createElement("div");
           head.className = "field-head";
           const lbl = document.createElement("label");
           lbl.setAttribute("for", "f-" + key);
-          lbl.textContent = niceLabel(key);
+          lbl.textContent = visibleLabel;
           head.appendChild(lbl);
           if (hint) {
             const h = document.createElement("span");
@@ -520,7 +652,7 @@
 
         inp.addEventListener("input", () => {
           st.data.fields[key] = inp.value;
-          st.undoEx = null;
+          st.undoSnap = null;
           syncExampleUndo();
           inp.removeAttribute("aria-invalid");
           problemEl.hidden = true;
@@ -538,7 +670,6 @@
           p.textContent = o.helperNote;
           wrap.appendChild(p);
         }
-        if (!firstInputEl && !o.nested) firstInputEl = inp;
         return { wrap, inp };
       }
 
@@ -642,6 +773,9 @@
 
             if (presets && presets.length && ctrl.node.options.length === 2) {
               // Codex-stil: Högst 5 | Högst 10 | Eget antal | Utan fast antal
+              const legendText = leg.textContent;
+              fieldLabels[embedded0.key] = legendText;
+              positiveIntChoices.push({ cId, key: embedded0.key, label: legendText, opt0 });
               const curVal = String(st.data.fields[embedded0.key] || "").trim();
               const isCustom = activeIdx === 0 && (st.customMode[cId] || !presets.includes(curVal));
               const customRow = document.createElement("div");
@@ -652,9 +786,7 @@
               amtLbl.setAttribute("for", "f-" + embedded0.key);
               amtLbl.textContent = "Högst";
               const amtInp = document.createElement("input");
-              amtInp.type = "number";
-              amtInp.step = "1";
-              amtInp.min = "1";
+              amtInp.type = "text";
               amtInp.inputMode = "numeric";
               amtInp.id = "f-" + embedded0.key;
               amtInp.dataset.target = embedded0.key;
@@ -664,6 +796,8 @@
 
               amtInp.addEventListener("input", () => {
                 st.data.fields[embedded0.key] = amtInp.value;
+                st.undoSnap = null;
+                syncExampleUndo();
                 unitSpan.textContent = amtInp.value.trim() === "1" ? "fråga" : "frågor";
                 amtInp.removeAttribute("aria-invalid");
                 problemEl.hidden = true;
@@ -696,6 +830,7 @@
                   st.customMode[cId] = false;
                   st.data.fields[embedded0.key] = p;
                   amtInp.value = p;
+                  amtInp.removeAttribute("aria-invalid");
                   unitSpan.textContent = p === "1" ? "fråga" : "frågor";
                   customRow.hidden = true;
                   problemEl.hidden = true;
@@ -710,7 +845,6 @@
                 customRow.hidden = false;
                 problemEl.hidden = true;
                 refresh(embedded0.key);
-                setTimeout(() => { amtInp.focus(); amtInp.select(); }, 0);
               });
               grid.appendChild(customLab);
 
@@ -721,6 +855,7 @@
                 () => {
                   st.data.choices[cId] = 1;
                   st.customMode[cId] = false;
+                  amtInp.removeAttribute("aria-invalid");
                   customRow.hidden = true;
                   problemEl.hidden = true;
                   refresh("choice-" + cId);
@@ -777,20 +912,21 @@
 
       function renderControls() {
         ctrlHost.innerHTML = "";
-        firstInputEl = null;
+        fieldLabels = {};
+        positiveIntChoices = [];
         renderControlList(controls, ctrlHost, false);
       }
 
       function buildExtras() {
         if (mode !== "fordjup") return "";
         const extras = [];
-        if ($("#add-fraga") && $("#add-fraga").checked)
+        if (st.extras.fraga)
           extras.push("Om något är oklart: ställ högst tre frågor till mig innan du svarar, och vänta på mina svar.");
-        const krav = $("#add-krav") && $("#add-krav").value.trim();
+        const krav = (st.extras.krav || "").trim();
         if (krav) extras.push("Krav som ska gå att kontrollera:\n" + krav);
-        const u = $("#add-underlag") && $("#add-underlag").value;
-        if (u && u.trim()) extras.push("Svara endast utifrån underlaget mellan taggarna.\n<underlag>\n" + u + "\n</underlag>");
-        if ($("#add-cot") && $("#add-cot").checked)
+        const u = st.extras.underlag || "";
+        if (u.trim()) extras.push("Svara endast utifrån underlaget mellan taggarna.\n<underlag>\n" + u + "\n</underlag>");
+        if (st.extras.cot)
           extras.push("Ge också en kort, kontrollerbar motivering till ditt svar.");
         return extras.length ? "\n\n" + extras.join("\n\n") : "";
       }
@@ -798,6 +934,85 @@
       function finalText() {
         if (st.freeEdit) return st.freeText;
         return lastRender.plainText + buildExtras();
+      }
+
+      function renderChoiceOptionPhrase(opt, fields) {
+        if (!opt || !Array.isArray(opt.children)) return "";
+        return opt.children.map((c) => {
+          if (c.type === "text") return c.value;
+          if (c.type === "field") return String(fields[c.key] == null ? "" : fields[c.key]).trim();
+          return "";
+        }).join("");
+      }
+
+      function getProblems() {
+        if (st.freeEdit) {
+          const base = Array.isArray(st.freeMissingBase) ? st.freeMissingBase : [];
+          const missing = [];
+          base.forEach((m) => {
+            const raws = Array.isArray(m.raws) && m.raws.length ? m.raws : (m.raw ? [m.raw] : []);
+            const remaining = raws.filter((r) => r && st.freeText.includes(r));
+            if (remaining.length > 0) {
+              missing.push({
+                key: m.key,
+                label: labelForKey(m.key),
+                raw: remaining[0],
+                raws: remaining,
+                reason: "missing",
+              });
+            }
+          });
+          const invBase = Array.isArray(st.freeInvalidBase) ? st.freeInvalidBase : [];
+          const invalid = invBase
+            .filter((x) => x.phrase && st.freeText.includes(x.phrase))
+            .map((x) => ({
+              key: x.key,
+              label: x.label,
+              raw: x.raw,
+              phrase: x.phrase,
+              reason: "invalid",
+              message: x.message,
+            }));
+          return { missing, invalid, all: missing.concat(invalid) };
+        }
+        const missing = lastRender.missing.map((m) => {
+          const raws = Array.isArray(m.raws) && m.raws.length ? m.raws.slice() : (m.raw ? [m.raw] : []);
+          return {
+            key: m.key,
+            label: labelForKey(m.key),
+            raw: raws[0] || "",
+            raws,
+            reason: "missing",
+          };
+        });
+        const invalid = [];
+        positiveIntChoices.forEach((info) => {
+          if ((st.data.choices[info.cId] || 0) === 0) {
+            const raw = String(st.data.fields[info.key] == null ? "" : st.data.fields[info.key]).trim();
+            if (raw !== "" && !isPositiveInt(raw)) {
+              invalid.push({
+                key: info.key,
+                label: info.label,
+                raw,
+                phrase: renderChoiceOptionPhrase(info.opt0, st.data.fields),
+                reason: "invalid",
+                message: `${info.label} måste vara ett heltal från 1`,
+              });
+            }
+          }
+        });
+        return { missing, invalid, all: missing.concat(invalid) };
+      }
+
+      function formatProblemSummary(problems) {
+        const parts = [];
+        if (problems.missing.length) {
+          parts.push("Saknas: " + problems.missing.map((m) => m.label).join(", "));
+        }
+        if (problems.invalid.length) {
+          parts.push(problems.invalid.map((x) => x.message).join(". "));
+        }
+        return parts.join(". ");
       }
 
       function highlightActiveMark() {
@@ -837,13 +1052,22 @@
         lastRender = TE.renderTemplate(ast, st.data);
         const extras = buildExtras();
         const full = finalText();
+        const problems = getProblems();
+        const invalidKeys = new Set(problems.invalid.map((x) => x.key));
 
         if (st.freeEdit) {
           previewEl.hidden = true;
           freeEditEl.hidden = false;
           if (freeEditEl.value !== st.freeText) freeEditEl.value = st.freeText;
           $("#s-edit-toggle").textContent = "← Återgå till mallen";
-          setStatus("Fri redigering aktiv", "ready");
+          if (problems.all.length === 0) {
+            setStatus("Fri redigering – klar att kopiera", "ready");
+          } else {
+            const parts = [];
+            if (problems.missing.length) parts.push("fyll i: " + problems.missing.map((m) => m.label).join(", "));
+            if (problems.invalid.length) parts.push(problems.invalid.map((x) => x.message).join(". "));
+            setStatus("Fri redigering – " + parts.join(" · "), problems.invalid.length ? "error" : "");
+          }
         } else {
           previewEl.hidden = false;
           freeEditEl.hidden = true;
@@ -862,13 +1086,21 @@
               const mk = document.createElement("mark");
               mk.textContent = s.text;
               if (s.target) mk.dataset.target = s.target;
-              if (s.kind === "missing") mk.className = "blank";
+              if (s.kind === "missing" || (s.target && invalidKeys.has(s.target))) mk.className = "blank";
               if (activeFieldTarget && s.target === activeFieldTarget) mk.classList.add("nu");
               frag.append(mk);
             }
           });
           if (extras) frag.append(document.createTextNode(extras));
           previewEl.replaceChildren(frag);
+
+          positiveIntChoices.forEach((info) => {
+            const el = ctrlHost.querySelector(`[data-target="${CSS.escape(info.key)}"]`);
+            if (el) {
+              if (invalidKeys.has(info.key)) el.setAttribute("aria-invalid", "true");
+              else if (el.getAttribute("aria-invalid") === "true" && isPositiveInt(el.value)) el.removeAttribute("aria-invalid");
+            }
+          });
 
           if (changedTarget && previewEl.scrollHeight > previewEl.clientHeight) {
             const match = [...previewEl.querySelectorAll("mark")].find((m) => m.dataset.target === changedTarget);
@@ -880,16 +1112,20 @@
             }
           }
 
-          if (lastRender.missing.length === 0) {
+          if (problems.all.length === 0) {
             setStatus("Klar att kopiera", "ready");
+          } else if (problems.missing.length === 0 && problems.invalid.length > 0) {
+            setStatus(problems.invalid.map((x) => x.message).join(". "), "error");
           } else {
-            const names = lastRender.missing.map((m) => m.label).join(", ");
-            setStatus(`Fyll i: ${names}`, "");
+            const parts = [];
+            if (problems.missing.length) parts.push("Fyll i: " + problems.missing.map((m) => m.label).join(", "));
+            if (problems.invalid.length) parts.push(problems.invalid.map((x) => x.message).join(". "));
+            setStatus(parts.join(" · "), problems.invalid.length ? "error" : "");
           }
         }
 
         updateJump();
-        renderQuality(full, $("#quality-panel"), st.freeEdit ? [] : lastRender.missing);
+        renderQuality(full, $("#quality-panel"), problems.all);
       }
 
       // Klick på markerat fält i förhandsvisningen hoppar till motsvarande fält (Claudes idé)
@@ -906,29 +1142,35 @@
       });
 
       function runExport(kind, force, aiUrl) {
-        const missing = st.freeEdit ? [] : lastRender.missing;
-        if (missing.length > 0 && !force) {
-          const first = missing[0];
-          const names = missing.map((m) => m.label).join(", ");
-          const el = ctrlHost.querySelector(`[data-target="${CSS.escape(first.key)}"]`);
-          if (el) {
-            el.setAttribute("aria-invalid", "true");
-            el.focus();
+        const problems = getProblems();
+        if (problems.all.length > 0 && !force) {
+          const first = problems.all[0];
+          if (st.freeEdit) {
+            freeEditEl.setAttribute("aria-invalid", "true");
+            freeEditEl.focus();
+          } else {
+            const el = ctrlHost.querySelector(`[data-target="${CSS.escape(first.key)}"]`);
+            if (el) {
+              el.setAttribute("aria-invalid", "true");
+              el.focus();
+            }
           }
           const forceLabel = kind === "md"
             ? "Kopiera Markdown ändå"
             : (kind === "ai" ? "Kopiera och öppna ändå" : "Kopiera ändå");
-          problemEl.textContent = `Saknas: ${names}. Fyll i först eller välj ”${forceLabel}”.`;
+          const summary = formatProblemSummary(problems);
+          problemEl.textContent = `${summary}. Rätta först eller välj ”${forceLabel}”.`;
           problemEl.hidden = false;
           const forceBtn = document.createElement("button");
           forceBtn.type = "button";
           forceBtn.className = "link-btn";
           forceBtn.textContent = forceLabel;
           forceBtn.addEventListener("click", () => runExport(kind, true, aiUrl));
-          setStatus(`Inte kopierat. Saknas: ${names}.`, "error", forceBtn);
+          setStatus(`Inte kopierat. ${summary}.`, "error", forceBtn);
           return;
         }
         problemEl.hidden = true;
+        freeEditEl.removeAttribute("aria-invalid");
         if (kind === "md") {
           copyText(toMarkdown(t, finalText()));
         } else if (kind === "ai") {
@@ -946,51 +1188,89 @@
       $("#s-copy").addEventListener("click", () => runExport("copy", false));
       $("#s-copy-md").addEventListener("click", () => runExport("md", false));
       $("#s-save").addEventListener("click", () => {
-        const missing = st.freeEdit ? [] : lastRender.missing;
-        const missingNames = missing.map((m) => m.label);
-        if (missingNames.length > 0) {
-          const list = missingNames.join(", ");
-          problemEl.textContent = `Varning: prompten har tomma fält (${list}). Du kan ändå spara den.`;
+        const problems = getProblems();
+        if (problems.all.length > 0) {
+          const summary = formatProblemSummary(problems);
+          problemEl.textContent = `Varning: ${summary}. Du kan ändå spara prompten.`;
           problemEl.hidden = false;
-          setStatus(`Varning vid sparning – tomma fält: ${list}.`, "error");
+          setStatus(`Varning vid sparning – ${summary}.`, "error");
         } else {
           problemEl.hidden = true;
         }
-        openSaveDialog(t, finalText(), null, missingNames);
+        openSaveDialog(t, finalText(), null, problems);
       });
+      function confirmDiscardFreeEdit(actionText) {
+        if (st.freeEdit && st.freeText !== st.freeOriginText) {
+          return confirm(`Du har ändrat texten i fri redigering. Vill du ${actionText} och kasta ändringarna?`);
+        }
+        return true;
+      }
+
       $("#s-edit-toggle").addEventListener("click", () => {
         if (!st.freeEdit) {
-          st.freeText = finalText();
+          const curProblems = getProblems();
+          const base = finalText();
+          st.freeOriginText = base;
+          st.freeText = base;
+          st.freeMissingBase = curProblems.missing.map((m) => ({
+            key: m.key,
+            label: m.label,
+            raw: m.raw,
+            raws: Array.isArray(m.raws) && m.raws.length ? m.raws.slice() : (m.raw ? [m.raw] : []),
+          }));
+          st.freeInvalidBase = curProblems.invalid
+            .filter((x) => x.phrase && base.includes(x.phrase))
+            .map((x) => ({
+              key: x.key,
+              label: x.label,
+              raw: x.raw,
+              phrase: x.phrase,
+              message: x.message,
+            }));
           st.freeEdit = true;
         } else {
+          if (!confirmDiscardFreeEdit("återgå till mallen")) return;
           st.freeEdit = false;
+          st.freeMissingBase = [];
+          st.freeInvalidBase = [];
+          freeEditEl.removeAttribute("aria-invalid");
+          problemEl.hidden = true;
         }
         refresh();
         if (st.freeEdit) freeEditEl.focus();
       });
       freeEditEl.addEventListener("input", () => {
         st.freeText = freeEditEl.value;
-        renderQuality(st.freeText, $("#quality-panel"), []);
+        freeEditEl.removeAttribute("aria-invalid");
+        problemEl.hidden = true;
+        refresh();
       });
       body.querySelectorAll("[data-ai]").forEach((b) => b.addEventListener("click", () => {
         runExport("ai", false, b.getAttribute("data-ai"));
       }));
 
-      // Fördjupning lyssnar på input/change
+      // Fördjupning lyssnar på input/change och sparar i sessionsminnet
       if (mode === "fordjup") {
-        ["#add-fraga", "#add-krav", "#add-underlag", "#add-cot"].forEach((s) => {
-          const el = $(s);
-          if (el) {
-            el.addEventListener("input", () => refresh());
-            el.addEventListener("change", () => refresh());
-          }
-        });
+        const bindExtra = (selStr, prop, isCheck) => {
+          const el = $(selStr);
+          if (!el) return;
+          const sync = () => {
+            st.extras[prop] = isCheck ? el.checked : el.value;
+            refresh();
+          };
+          el.addEventListener("input", sync);
+          el.addEventListener("change", sync);
+        };
+        bindExtra("#add-fraga", "fraga", true);
+        bindExtra("#add-krav", "krav", false);
+        bindExtra("#add-underlag", "underlag", false);
+        bindExtra("#add-cot", "cot", true);
       }
 
       // Exempelkort (Codex-layout: bläddra, välj frivilligt, ångra)
       function syncExampleUndo() {
         const uBtn = $("#ex-undo");
-        if (uBtn) uBtn.hidden = !st.undoEx;
+        if (uBtn) uBtn.hidden = !st.undoSnap;
       }
       if (hasExamples) {
         const showEx = (step) => {
@@ -1007,16 +1287,14 @@
         $("#ex-prev").addEventListener("click", () => showEx(-1));
         $("#ex-next").addEventListener("click", () => showEx(1));
         $("#ex-apply").addEventListener("click", () => {
+          if (!confirmDiscardFreeEdit("använda exemplet")) return;
           const item = t.exempel[st.exIndex];
-          const snap = JSON.parse(JSON.stringify({ data: st.data, customMode: st.customMode }));
-          st.undoEx = () => {
-            st.data = snap.data;
-            st.customMode = snap.customMode;
-            st.undoEx = null;
-            renderControls();
-            refresh();
-          };
+          st.undoSnap = JSON.parse(JSON.stringify({ data: st.data, customMode: st.customMode }));
           st.freeEdit = false;
+          st.freeMissingBase = [];
+          st.freeInvalidBase = [];
+          freeEditEl.removeAttribute("aria-invalid");
+          problemEl.hidden = true;
           if (item.varden) {
             Object.keys(item.varden).forEach((k) => { st.data.fields[k] = item.varden[k]; });
           }
@@ -1031,7 +1309,18 @@
           syncExampleUndo();
         });
         $("#ex-undo").addEventListener("click", () => {
-          if (st.undoEx) st.undoEx();
+          if (!st.undoSnap) return;
+          if (!confirmDiscardFreeEdit("ångra valet av exempel")) return;
+          st.data = JSON.parse(JSON.stringify(st.undoSnap.data));
+          st.customMode = JSON.parse(JSON.stringify(st.undoSnap.customMode));
+          st.undoSnap = null;
+          st.freeEdit = false;
+          st.freeMissingBase = [];
+          st.freeInvalidBase = [];
+          freeEditEl.removeAttribute("aria-invalid");
+          problemEl.hidden = true;
+          renderControls();
+          refresh();
           syncExampleUndo();
         });
         showEx(0);
@@ -1039,7 +1328,10 @@
 
       renderControls();
       refresh();
-      if (shouldFocus && firstInputEl) setTimeout(() => firstInputEl.focus(), 0);
+      if (shouldFocus) {
+        const target = st.freeEdit ? freeEditEl : firstVisibleInput();
+        if (target) setTimeout(() => target.focus(), 0);
+      }
     }
 
     syncTemplateNav();
@@ -1050,24 +1342,30 @@
     return `## Prompt (${t ? t.namn : "egen"})\n\n\`\`\`\n${prompt}\n\`\`\`\n`;
   }
 
-  /* ---------------- Kvalitetskoll (stödcheck, lokal – använder AST för saknade fält) ---------------- */
-  function qualityChecks(text, missingFields) {
+  /* ---------------- Kvalitetskoll (stödcheck, lokal – använder AST för saknade/ogiltiga fält) ---------------- */
+  function qualityChecks(text, problemList) {
     const vaga = ["bra", "bättre", "lämplig", "fin", "snygg", "proffsig", "intressant"]
       .filter((w) => new RegExp("\\b" + w + "\\b", "i").test(text));
-    const hasMissing = Array.isArray(missingFields)
-      ? missingFields.length > 0
-      : /\{[^{}]+\}/.test(text);
-    const missingNames = Array.isArray(missingFields) && missingFields.length
-      ? " (" + missingFields.map((m) => m.label).join(", ") + ")"
-      : "";
+    const hasList = Array.isArray(problemList);
+    const missingItems = hasList ? problemList.filter((m) => m.reason !== "invalid") : [];
+    const invalidItems = hasList ? problemList.filter((m) => m.reason === "invalid") : [];
+    const hasMissing = hasList ? (missingItems.length > 0 || invalidItems.length > 0) : /\{[^{}]+\}/.test(text);
+    let fieldText = "Alla aktiva fält är ifyllda.";
+    if (hasList && hasMissing) {
+      const bits = [];
+      if (missingItems.length) bits.push("ofyllda fält (" + missingItems.map((m) => m.label).join(", ") + ")");
+      if (invalidItems.length) bits.push(invalidItems.map((x) => x.message).join("; "));
+      fieldText = "Kontrollera fälten: " + bits.join("; ") + ".";
+    } else if (!hasList && hasMissing) {
+      fieldText = "Det finns ofyllda fält kvar.";
+    }
     return [
       { ok: text.trim().length > 25, t: "Prompten har ett konkret innehåll." },
       { ok: /\d|ord|rader|meningar|punkter|format|tabell|json|csv|högst|minst|max/i.test(text),
         t: "Längd eller format verkar angivet (gör svaret testbart)." },
       { ok: vaga.length === 0,
         t: vaga.length ? "Undvik vaga ord som går att tolka: " + vaga.join(", ") + "." : "Inga tydligt vaga värdeord hittades." },
-      { ok: !hasMissing,
-        t: hasMissing ? "Det finns ofyllda fält kvar" + missingNames + "." : "Alla aktiva fält är ifyllda." },
+      { ok: !hasMissing, t: fieldText },
     ];
   }
   function renderQuality(text, panel, missingFields) {
@@ -1148,6 +1446,10 @@
     };
     main.addEventListener("input", refresh);
     main.addEventListener("change", refresh);
+    activeCleanup = () => {
+      main.removeEventListener("input", refresh);
+      main.removeEventListener("change", refresh);
+    };
     refresh();
     $("#f-copy").addEventListener("click", () => copyText(build()));
     $("#f-save").addEventListener("click", () => openSaveDialog(getTemplate("mall-106"), build()));
@@ -1157,27 +1459,45 @@
   }
 
   /* ---------------- Spara-dialog ---------------- */
-  function openSaveDialog(tpl, text, existing, missingNames) {
+  function openSaveDialog(tpl, text, existing, problems) {
     const def = existing || {};
-    const hasMissing = Array.isArray(missingNames) && missingNames.length > 0;
-    const warnPrefix = hasMissing ? `Varning – tomma fält kvar: ${missingNames.join(", ")}.\n\n` : "";
+    const missingItems = problems && Array.isArray(problems.missing) ? problems.missing : [];
+    const invalidItems = problems && Array.isArray(problems.invalid) ? problems.invalid : [];
+    const warnBits = [];
+    if (missingItems.length) warnBits.push("tomma fält kvar: " + missingItems.map((m) => m.label).join(", "));
+    if (invalidItems.length) warnBits.push(invalidItems.map((x) => x.message).join("; "));
+    const hasWarn = warnBits.length > 0;
+    const warnPrefix = hasWarn ? `Varning – ${warnBits.join(". ")}.\n\n` : "";
     const name = prompt(warnPrefix + "Namn på prompten:", def.namn || (tpl ? tpl.namn.split(":")[0] + " – " + today() : "Prompt " + today()));
     if (name === null) return;
     const kat = prompt("Kategori (för att hitta den igen):", def.kategori || (tpl ? tpl.kategori : "Allmänt"));
     if (kat === null) return;
+    const tommaFalt = missingItems
+      .map((m) => {
+        const raws = Array.isArray(m.raws) && m.raws.length ? m.raws.filter(Boolean) : (m.raw ? [m.raw] : []);
+        return { key: m.key, label: m.label, raw: raws[0] || "", raws };
+      })
+      .filter((m) => m.raws.length > 0);
     const lib = getLibrary();
     if (existing) {
       const it = lib.find((x) => x.id === existing.id);
-      if (it) { it.namn = name.trim() || it.namn; it.kategori = kat.trim() || it.kategori; it.text = text; it.uppdaterad = today(); }
+      if (it) {
+        it.namn = name.trim() || it.namn;
+        it.kategori = kat.trim() || it.kategori;
+        it.text = text;
+        it.tommaFalt = tommaFalt;
+        it.uppdaterad = today();
+      }
     } else {
       lib.unshift({
         id: uid(), namn: name.trim() || ("Prompt " + today()), kategori: kat.trim() || "Allmänt",
         text: text, mall: tpl ? tpl.namn : "", mallId: tpl ? tpl.id : "",
+        tommaFalt: tommaFalt,
         skapad: today(), uppdaterad: today(),
       });
     }
     setLibrary(lib);
-    toast(hasMissing ? `Sparat i biblioteket (obs: tomma fält: ${missingNames.join(", ")})` : "Sparat i biblioteket ✓");
+    toast(hasWarn ? `Sparat i biblioteket (obs: ${warnBits.join("; ")})` : "Sparat i biblioteket ✓");
   }
 
   /* ---------------- Vy: Bibliotek ---------------- */
@@ -1201,6 +1521,7 @@
           <button class="btn btn-sm btn-ghost" data-act="dup">Kopiera som ny</button>
           <button class="btn btn-sm btn-danger btn-ghost" data-act="del">Ta bort</button>
         </div>
+        <p class="problem-alert" role="alert" data-lib-warn hidden></p>
       </div>`).join("");
 
     main.innerHTML = `
@@ -1227,12 +1548,31 @@
 
     main.querySelectorAll(".lib-item").forEach((row) => {
       const id = row.getAttribute("data-id");
+      const warnEl = row.querySelector("[data-lib-warn]");
       row.addEventListener("click", (e) => {
         const b = e.target.closest("button[data-act]"); if (!b) return;
         const act = b.getAttribute("data-act");
         const lib2 = getLibrary(); const item = lib2.find((x) => x.id === id); if (!item) return;
-        if (act === "copy") copyText(item.text);
-        else if (act === "open") navTo("#/oppna/" + id);
+        if (act === "copy") {
+          const missing = detectLibraryMissing(item, item.text);
+          if (missing.length > 0) {
+            const names = missing.map((m) => m.label).join(", ");
+            warnEl.textContent = `Saknas: ${names}. Öppna och fyll i först, eller välj `;
+            const forceBtn = document.createElement("button");
+            forceBtn.type = "button";
+            forceBtn.className = "link-btn";
+            forceBtn.textContent = "Kopiera ändå";
+            forceBtn.addEventListener("click", () => {
+              warnEl.hidden = true;
+              copyText(item.text);
+            });
+            warnEl.append(forceBtn, document.createTextNode("."));
+            warnEl.hidden = false;
+            return;
+          }
+          warnEl.hidden = true;
+          copyText(item.text);
+        } else if (act === "open") navTo("#/oppna/" + id);
         else if (act === "dup") {
           lib2.unshift(Object.assign({}, item, { id: uid(), namn: item.namn + " (kopia)", skapad: today(), uppdaterad: today() }));
           setLibrary(lib2); toast("Kopia skapad ✓"); render();
@@ -1261,6 +1601,7 @@
         <h1>${esc(item.namn)}</h1>
         <div class="field"><label for="o-text">Prompttext</label>
           <textarea id="o-text" style="min-height:220px">${esc(item.text)}</textarea></div>
+        <p id="o-problem" class="problem-alert" role="alert" hidden></p>
         <div class="btn-row">
           <button class="btn btn-primary" id="o-copy">⧉ Kopiera</button>
           <button class="btn" id="o-copy-md">⧉ Som Markdown</button>
@@ -1274,11 +1615,62 @@
         </div>
       </div>`;
     const txt = $("#o-text");
-    $("#o-copy").addEventListener("click", () => copyText(txt.value));
-    $("#o-copy-md").addEventListener("click", () => copyText(toMarkdown({ namn: item.namn }, txt.value)));
+    const oProblem = $("#o-problem");
+
+    function runOppnaExport(kind, force, aiUrl) {
+      const missing = detectLibraryMissing(item, txt.value);
+      if (missing.length > 0 && !force) {
+        const names = missing.map((m) => m.label).join(", ");
+        const forceLabel = kind === "md"
+          ? "Kopiera Markdown ändå"
+          : (kind === "ai" ? "Kopiera och öppna ändå" : "Kopiera ändå");
+        txt.setAttribute("aria-invalid", "true");
+        txt.focus();
+        oProblem.textContent = `Saknas: ${names}. Fyll i i textrutan eller välj `;
+        const forceBtn = document.createElement("button");
+        forceBtn.type = "button";
+        forceBtn.className = "link-btn";
+        forceBtn.textContent = forceLabel;
+        forceBtn.addEventListener("click", () => runOppnaExport(kind, true, aiUrl));
+        oProblem.append(forceBtn, document.createTextNode("."));
+        oProblem.hidden = false;
+        return;
+      }
+      txt.removeAttribute("aria-invalid");
+      oProblem.hidden = true;
+      if (kind === "md") {
+        copyText(toMarkdown({ namn: item.namn }, txt.value));
+      } else if (kind === "ai") {
+        copyText(txt.value);
+        if (aiUrl) window.open(aiUrl, "_blank", "noopener");
+      } else {
+        copyText(txt.value);
+      }
+    }
+
+    txt.addEventListener("input", () => {
+      txt.removeAttribute("aria-invalid");
+      oProblem.hidden = true;
+    });
+    $("#o-copy").addEventListener("click", () => runOppnaExport("copy", false));
+    $("#o-copy-md").addEventListener("click", () => runOppnaExport("md", false));
     $("#o-save").addEventListener("click", () => {
       const lib = getLibrary(); const it = lib.find((x) => x.id === id);
-      if (it) { it.text = txt.value; it.uppdaterad = today(); setLibrary(lib); toast("Ändringar sparade ✓"); }
+      if (it) {
+        it.text = txt.value;
+        const rem = detectLibraryMissing(it, txt.value);
+        it.tommaFalt = rem.map((m) => ({
+          key: m.key || "",
+          label: m.label,
+          raw: m.raw,
+          raws: Array.isArray(m.raws) && m.raws.length ? m.raws : (m.raw ? [m.raw] : []),
+        }));
+        it.uppdaterad = today();
+        setLibrary(lib);
+        item.text = it.text;
+        item.tommaFalt = it.tommaFalt;
+        toast(rem.length ? `Ändringar sparade (obs: tomma fält: ${rem.map((m) => m.label).join(", ")})` : "Ändringar sparade ✓");
+      }
     });
     $("#o-rename").addEventListener("click", () => {
       const lib = getLibrary(); const it = lib.find((x) => x.id === id); if (!it) return;
@@ -1288,7 +1680,7 @@
       setLibrary(lib); render();
     });
     main.querySelectorAll("[data-ai]").forEach((b) => b.addEventListener("click", () => {
-      copyText(txt.value); window.open(b.getAttribute("data-ai"), "_blank", "noopener");
+      runOppnaExport("ai", false, b.getAttribute("data-ai"));
     }));
   }
 
@@ -1373,12 +1765,22 @@
     });
     main.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => {
       const id = b.getAttribute("data-del"); const arr = getCustom(); const it = arr.find((x) => x.id === id);
-      if (it && confirm("Ta bort mallen ”" + it.namn + "”?")) { setCustom(arr.filter((x) => x.id !== id)); toast("Borttagen"); render(); }
+      if (it && confirm("Ta bort mallen ”" + it.namn + "”?")) {
+        delete skapaSession.cache[id];
+        if (skapaSession.selId === id) skapaSession.selId = null;
+        setCustom(arr.filter((x) => x.id !== id)); toast("Borttagen"); render();
+      }
     }));
   }
 
   /* ---------------- Vy: Om ---------------- */
   function viewOm() {
+    const versionHtml = VERSIONER.map((v) => `
+      <div class="version-entry">
+        <p class="version-head"><b>Version ${esc(v.version)}</b> <span class="faint">· ${esc(v.datum)}</span></p>
+        <ul>${v.andringar.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
+      </div>`).join("");
+
     main.innerHTML = `
       <div class="page-head"><h1>Om appen &amp; hjälp</h1></div>
       <div class="panel">
@@ -1394,6 +1796,10 @@
           <li><b>Egna mallar</b> – lägg till och ta bort egna mallar utan att programmera.</li>
         </ul>
       </div>
+      <div class="panel" id="om-versioner">
+        <h3>Versioner</h3>
+        ${versionHtml}
+      </div>
       <div class="panel">
         <h3>Din information stannar hos dig</h3>
         <p>Appen är helt lokal. Den har ingen server och skickar aldrig något automatiskt till någon AI-tjänst.
@@ -1404,7 +1810,7 @@
       </div>
       <div class="panel">
         <h3>Vad som inte ingår (ännu)</h3>
-        <p>Den här första versionen är medvetet enkel. Eftersom appen saknar server kör den inte promptar åt dig och
+        <p>Appen är medvetet enkel. Eftersom appen saknar server kör den inte promptar åt dig och
         bedömer inte AI-svar automatiskt – i stället förbereder den prompten och hjälper dig att granska själv.
         Live-testning mot AI-modeller och automatisk svarsbedömning är möjliga nästa steg.</p>
       </div>
@@ -1415,6 +1821,14 @@
         Mer finns i <code>README.md</code>. Appen är ren HTML/CSS/JavaScript utan byggsteg och kan publiceras via GitHub Pages.</p>
         <p class="faint">Kursmaterialet (mallarnas innehåll) har tagits fram av Jalâl Maleki & AI, ETE417, reviderat 2026-10-19.</p>
       </div>`;
+  }
+
+  function renderFooterVersion() {
+    const link = $("#footer-version-link");
+    const aktuell = VERSIONER[0];
+    if (link && aktuell) {
+      link.textContent = `Version ${aktuell.version} · ${aktuell.datum}`;
+    }
   }
 
   /* ---------------- Gemensamt ---------------- */
@@ -1434,6 +1848,7 @@
     btn.setAttribute("aria-expanded", open ? "true" : "false");
   });
 
+  renderFooterVersion();
   window.addEventListener("hashchange", render);
   render();
 })();

@@ -121,6 +121,18 @@ button, input, textarea, select { font: inherit; color: inherit; }
   padding: 20px 0 40px; color: var(--text-faint); font-size: .84rem;
   text-align: center;
 }
+.footer p { margin: 0; }
+.footer-version { margin-top: 6px; }
+.footer-version a {
+  color: var(--text-soft); border-radius: 4px; padding: 2px 4px;
+}
+.footer-version a:hover { color: var(--accent); }
+.footer-version a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.version-entry + .version-entry {
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
+}
+.version-head { margin: 0 0 6px; }
+.version-entry ul { margin: 0; }
 
 h1 { font-size: clamp(25px, 2.3vw, 33px); line-height: 1.18; letter-spacing: -.035em; margin: 0 0 8px; }
 h2 { font-size: 1.2rem; letter-spacing: -.02em; margin: 0 0 10px; }
@@ -263,8 +275,9 @@ fieldset.choice-set legend { margin-bottom: 9px; display: block; }
   display: flex; flex-wrap: wrap; gap: 7px;
 }
 .choice-chip {
-  position: relative; flex: 1 0 auto;
+  position: relative; flex: 1 1 auto; max-width: 100%; min-width: 0;
   display: flex; align-items: center; justify-content: center;
+  text-align: center; white-space: normal; overflow-wrap: anywhere;
   padding: 11px 12px; border-radius: 9px;
   font-size: .88rem; font-weight: 580; line-height: 1.25;
   color: var(--text-soft); background: var(--surface);

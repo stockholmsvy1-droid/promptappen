@@ -46,8 +46,9 @@ Ta därför en kopia då och då:
 
 ## 4. Ändra något i appen och publicera
 
-Säg till Claude vad du vill ändra, eller redigera filerna själv. När ändringen är klar
-publicerar du den så här:
+Säg till Claude vad du vill ändra, eller redigera filerna själv. **Före varje publicering:** lägg till en ny rad överst i versionslistan (`VERSIONER` överst i `js/app.js`) med nytt versionsnummer, datum och kort beskrivning av ändringarna – då uppdateras både sidfoten och sidan *Om* automatiskt.
+
+När ändringen är klar publicerar du den så här:
 
 ```bash
 cd /Users/martinandersson/promptappen && git add -A && git commit -m "Beskriv ändringen" && git push

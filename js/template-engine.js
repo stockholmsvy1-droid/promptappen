@@ -203,7 +203,7 @@
         if (n.type === "field") {
           if (!(n.key in fields)) {
             if (n.key in std) fields[n.key] = String(std[n.key]);
-            else if (n.originalKey) fields[n.key] = n.originalKey + "et";
+            else if (n.originalKey) fields[n.key] = "underlaget";
             else fields[n.key] = "";
           }
         } else if (n.type === "optional") {
@@ -321,9 +321,14 @@
 
   function renderTemplate(ast, state) {
     const missing = [];
-    const addMissing = (key, label) => {
-      if (!missing.some((m) => m.key === key)) {
-        missing.push({ key, label: label || key });
+    const addMissing = (key, label, raw) => {
+      const r = raw || "";
+      const existing = missing.find((m) => m.key === key);
+      if (existing) {
+        if (r && !existing.raws.includes(r)) existing.raws.push(r);
+        if (!existing.raw && r) existing.raw = r;
+      } else {
+        missing.push({ key, label: label || key, raw: r, raws: r ? [r] : [] });
       }
     };
 
@@ -366,7 +371,7 @@
             }
             segs.push({ kind: "value", text: outVal, target: n.key });
           } else {
-            addMissing(n.key, n.key);
+            addMissing(n.key, n.key, n.raw);
             segs.push({ kind: "missing", text: n.raw, target: n.key });
           }
         } else if (n.type === "choice") {
@@ -423,7 +428,7 @@
           { kind: "tag", text: line.openTag + "\n", target: null },
           hasContent
             ? { kind: "value", text: String(rawVal), target: line.fieldKey }
-            : (addMissing(line.fieldKey, line.fieldKey),
+            : (addMissing(line.fieldKey, line.fieldKey, line.raw),
               { kind: "missing", text: line.raw, target: line.fieldKey }),
           { kind: "tag", text: "\n" + line.closeTag, target: null },
         ];
